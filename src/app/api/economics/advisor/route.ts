@@ -27,12 +27,14 @@ export async function POST(request: NextRequest) {
       financialResults,
       scenarios,
       comparisonTop5,
+      locationName,
     } = body as {
       cropName: string;
       acreage: number;
       financialResults: FarmFinancialResults;
       scenarios: Record<string, FinancialScenario>;
       comparisonTop5: CropEconomicComparisonItem[];
+      locationName?: string;
     };
 
     if (!financialResults || !scenarios) {
@@ -51,6 +53,7 @@ export async function POST(request: NextRequest) {
       financialResults,
       scenarios,
       comparisonTop5: comparisonTop5 || [],
+      locationName,
     });
 
     return NextResponse.json({

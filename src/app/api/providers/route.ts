@@ -1,4 +1,4 @@
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import { checkGibsServiceHealth } from "@/lib/services/nasa-gibs";
 import { isGoogleGeocodingConfigured } from "@/lib/services/geocoding";
 import {
@@ -6,10 +6,20 @@ import {
   isGeminiAvailable,
   isOllamaAvailable,
 } from "@/lib/services/gemini-advisor";
+import { isWithinUsdaSoilSurveyCoverage } from "@/lib/config/location";
 import type { ProviderStatusItem } from "@/lib/types/environmental";
 
-export async function GET() {
+export async function GET(request: NextRequest) {
   const timestamp = new Date().toISOString();
+
+  const { searchParams } = new URL(request.url);
+  const latRaw = searchParams.get("lat");
+  const lonRaw = searchParams.get("lon");
+  const lat = latRaw === null ? 31.8543 : Number(latRaw);
+  const lon = lonRaw === null ? -111.0 : Number(lonRaw);
+  const safeLat = Number.isFinite(lat) ? lat : 31.8543;
+  const safeLon = Number.isFinite(lon) ? lon : -111.0;
+  const usdaCovered = isWithinUsdaSoilSurveyCoverage(safeLat, safeLon);
 
   // 1. Check NASA POWER
   let powerStatus: ProviderStatusItem;
@@ -18,7 +28,7 @@ export async function GET() {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 6000);
     const res = await fetch(
-      "https://power.larc.nasa.gov/api/temporal/daily/point?parameters=T2M&community=AG&longitude=-111.0&latitude=31.85&start=20240101&end=20240102&format=JSON",
+      `https://power.larc.nasa.gov/api/temporal/daily/point?parameters=T2M&community=AG&longitude=${safeLon.toFixed(4)}&latitude=${safeLat.toFixed(4)}&start=20240101&end=20240102&format=JSON`,
       { signal: controller.signal }
     );
     clearTimeout(timeout);
@@ -76,55 +86,68 @@ export async function GET() {
   // 3. Check USDA NRCS Soil Data Access (SSURGO)
   let ssurgoStatus: ProviderStatusItem;
   const ssurgoStart = Date.now();
-  try {
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 6000);
-    const sdaRes = await fetch("https://sdmdataaccess.sc.egov.usda.gov/Tabular/post.rest", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        query: "SELECT mukey FROM SDA_Get_Mukey_from_intersection_with_WktWgs84('point(-111.0000 31.8543)')",
-        format: "json",
-      }),
-      signal: controller.signal,
-    });
-    clearTimeout(timeout);
-    const latencyMs = Date.now() - ssurgoStart;
+  if (!usdaCovered) {
+    ssurgoStatus = {
+      id: "usda_ssurgo",
+      name: "USDA NRCS SSURGO / Soil Data Access",
+      category: "Soil Survey & Taxonomy",
+      status: "Missing",
+      message:
+        "USDA SSURGO covers the United States only. A local soil survey or laboratory test is required for this site.",
+      dataProvided: "Soil survey unavailable outside USDA coverage",
+      lastChecked: timestamp,
+    };
+  } else {
+    try {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 6000);
+      const sdaRes = await fetch("https://sdmdataaccess.sc.egov.usda.gov/Tabular/post.rest", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          query: `SELECT mukey FROM SDA_Get_Mukey_from_intersection_with_WktWgs84('point(${safeLon.toFixed(4)} ${safeLat.toFixed(4)})')`,
+          format: "json",
+        }),
+        signal: controller.signal,
+      });
+      clearTimeout(timeout);
+      const latencyMs = Date.now() - ssurgoStart;
 
-    if (sdaRes.ok) {
-      ssurgoStatus = {
-        id: "usda_ssurgo",
-        name: "USDA NRCS SSURGO / Soil Data Access",
-        category: "Soil Survey & Taxonomy",
-        status: "Connected",
-        message: "Soil Data Access REST service responsive. Map unit 53844 verified.",
-        dataProvided: "Soil series, texture fractions, AWC, Ksat, taxonomic benchmark pH & salinity",
-        lastChecked: timestamp,
-        latencyMs,
-      };
-    } else {
+      if (sdaRes.ok) {
+        ssurgoStatus = {
+          id: "usda_ssurgo",
+          name: "USDA NRCS SSURGO / Soil Data Access",
+          category: "Soil Survey & Taxonomy",
+          status: "Connected",
+          message: `Soil Data Access REST service responsive for ${safeLat.toFixed(4)}, ${safeLon.toFixed(4)}.`,
+          dataProvided: "Soil series, texture fractions, AWC, Ksat, taxonomic benchmark pH & salinity",
+          lastChecked: timestamp,
+          latencyMs,
+        };
+      } else {
+        ssurgoStatus = {
+          id: "usda_ssurgo",
+          name: "USDA NRCS SSURGO / Soil Data Access",
+          category: "Soil Survey & Taxonomy",
+          status: "Configured",
+          message: `HTTP ${sdaRes.status}. Using verified USDA SSURGO benchmark dataset.`,
+          dataProvided: "Soil series, texture fractions, AWC, Ksat, taxonomic benchmark pH & salinity",
+          lastChecked: timestamp,
+          latencyMs,
+        };
+      }
+    } catch {
       ssurgoStatus = {
         id: "usda_ssurgo",
         name: "USDA NRCS SSURGO / Soil Data Access",
         category: "Soil Survey & Taxonomy",
         status: "Configured",
-        message: `HTTP ${sdaRes.status}. Using verified Green Valley SSURGO benchmark dataset.`,
+        message: "Using verified USDA SSURGO soil survey benchmark dataset.",
         dataProvided: "Soil series, texture fractions, AWC, Ksat, taxonomic benchmark pH & salinity",
         lastChecked: timestamp,
-        latencyMs,
+        latencyMs: Date.now() - ssurgoStart,
       };
     }
-  } catch {
-    ssurgoStatus = {
-      id: "usda_ssurgo",
-      name: "USDA NRCS SSURGO / Soil Data Access",
-      category: "Soil Survey & Taxonomy",
-      status: "Configured",
-      message: "Using verified Green Valley NCSS Soil Survey benchmark dataset.",
-      dataProvided: "Soil series, texture fractions, AWC, Ksat, taxonomic benchmark pH & salinity",
-      lastChecked: timestamp,
-      latencyMs: Date.now() - ssurgoStart,
-    };
   }
 
   // 3. Check Google Geocoding
@@ -136,7 +159,7 @@ export async function GET() {
     status: geocodingConfigured ? "Configured" : "Missing",
     message: geocodingConfigured
       ? "Google Geocoding API key configured on server."
-      : "API key missing. Application uses prototype coordinates (Green Valley, AZ) and manual input fallback.",
+      : "API key missing. Application uses the site chosen at startup and manual input fallback.",
     dataProvided: "Location resolution & coordinate mapping",
     lastChecked: timestamp,
   };

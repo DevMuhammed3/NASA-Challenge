@@ -26,6 +26,13 @@ export async function GET(request: NextRequest) {
     const acreageParam = parseFloat(searchParams.get("acreage") || "1.0");
     const acreage = isNaN(acreageParam) || acreageParam <= 0 ? 1.0 : acreageParam;
 
+    const latRaw = searchParams.get("lat");
+    const lonRaw = searchParams.get("lon");
+    const locationName =
+      searchParams.get("name") || "Green Valley, Arizona, USA";
+    const locationLat = latRaw === null ? 31.8543 : Number(latRaw);
+    const locationLon = lonRaw === null ? -111.0 : Number(lonRaw);
+
     // 1. Fetch USDA MyMarketNews Report 2403 (Phoenix Shipping Point)
     const marketReport = await getPhoenixVegetablePrices(forceRefresh);
 
@@ -117,10 +124,12 @@ export async function GET(request: NextRequest) {
       success: true,
       timestamp: new Date().toISOString(),
       location: {
-        name: "Green Valley, Arizona, USA",
-        latitude: 31.8543,
-        longitude: -111.0,
+        name: locationName,
+        latitude: locationLat,
+        longitude: locationLon,
       },
+      dataReferenceNote:
+        "USDA AMS Phoenix shipping-point prices, USDA NASS Arizona statistics and University of Arizona enterprise budgets are Arizona/United States reference data. For non-Arizona sites, treat them as planning analogs and override price and yield with local values.",
       marketReport,
       nassData: {
         status: nassResponse.status,

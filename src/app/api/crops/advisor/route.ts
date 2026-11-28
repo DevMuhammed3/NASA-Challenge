@@ -1,6 +1,10 @@
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import { getHistoricalEnvironmentalData } from "@/lib/services/nasa-power";
-import { GREEN_VALLEY_LOCATION } from "@/lib/config/location";
+import {
+  DEFAULT_PLATFORM_LOCATION,
+  getPlatformLocationById,
+  type PlatformLocation,
+} from "@/lib/config/location";
 import { evaluateAllCrops } from "@/lib/crops/suitability-engine";
 import {
   callOllama,
@@ -11,11 +15,11 @@ import {
 const GEMINI_MODEL = process.env.AI_MODEL || "gemini-2.5-flash";
 const OLLAMA_MODEL = process.env.OLLAMA_MODEL || "llama3.3";
 
-// In-memory cache for crop advisor results
-let cachedCropAdvisor: { data: unknown; expiresAt: number } | null = null;
+// In-memory cache for crop advisor results, keyed by site
+let cachedCropAdvisor: { key: string; data: unknown; expiresAt: number } | null = null;
 const CACHE_TTL_MS = 15 * 60 * 1000;
 
-export async function POST() {
+export async function POST(request: NextRequest) {
   if (!isAiAdvisorConfigured()) {
     return NextResponse.json(
       {
@@ -26,8 +30,43 @@ export async function POST() {
     );
   }
 
+  const body = await request.json().catch(() => ({}));
+  const knownLocation = getPlatformLocationById(body.id);
+
+  let site: PlatformLocation;
+  if (knownLocation) {
+    site = knownLocation;
+  } else if (typeof body.lat === "number" && typeof body.lon === "number") {
+    const siteName =
+      typeof body.name === "string" && body.name.trim()
+        ? body.name
+        : DEFAULT_PLATFORM_LOCATION.name;
+    site = {
+      ...DEFAULT_PLATFORM_LOCATION,
+      id: "green_valley",
+      name: siteName,
+      shortLabel: siteName,
+      latitude: body.lat,
+      longitude: body.lon,
+      elevationMeters: 0,
+      climateZone: "Site-specific climate (NASA POWER grid cell)",
+      usdaHardinessZone: "Local frost records required",
+      description: "",
+      isFixed: false,
+      hasUsdaSoilSurvey: false,
+    };
+  } else {
+    site = DEFAULT_PLATFORM_LOCATION;
+  }
+
+  const cacheKey = `${site.id}_${site.latitude.toFixed(4)}_${site.longitude.toFixed(4)}`;
+
   // Instant Cache Hit (<1ms)
-  if (cachedCropAdvisor && Date.now() < cachedCropAdvisor.expiresAt) {
+  if (
+    cachedCropAdvisor &&
+    cachedCropAdvisor.key === cacheKey &&
+    Date.now() < cachedCropAdvisor.expiresAt
+  ) {
     return NextResponse.json(cachedCropAdvisor.data);
   }
 
@@ -36,27 +75,27 @@ export async function POST() {
   const preferredProvider = (process.env.AI_PROVIDER || "google").toLowerCase();
 
   try {
-    // 1. Ingest real NASA observations
+    // 1. Ingest real NASA observations for the selected site
     const telemetry = await getHistoricalEnvironmentalData(
-      GREEN_VALLEY_LOCATION.latitude,
-      GREEN_VALLEY_LOCATION.longitude,
-      { locationName: GREEN_VALLEY_LOCATION.name }
+      site.latitude,
+      site.longitude,
+      { locationName: site.name }
     );
 
     // 2. Run deterministic suitability engine
     const evaluationSummary = evaluateAllCrops(telemetry);
 
     const prompt = `
-You are the GAIA AI Crop Advisor for Green Valley, Arizona.
-You explain deterministic crop suitability evaluations based on REAL NASA environmental observations (2021-2025) and published University of Arizona Cooperative Extension research.
+You are the GAIA AI Crop Advisor for ${site.name}.
+You explain deterministic crop suitability evaluations based on REAL NASA environmental observations (2021-2025) and published agronomic thresholds (FAO EcoCrop). University of Arizona Cooperative Extension research is used as a low-desert analog when the site is outside Arizona.
 
 EVALUATION DATA:
-Location: ${GREEN_VALLEY_LOCATION.name} (${GREEN_VALLEY_LOCATION.latitude}°N, ${GREEN_VALLEY_LOCATION.longitude}°W, Elevation: ${GREEN_VALLEY_LOCATION.elevationMeters}m)
-Climate Zone: ${GREEN_VALLEY_LOCATION.climateZone} (USDA Zone 9a/9b)
+Location: ${site.name} (${site.latitude}°N, ${site.longitude}°E, Elevation: ${site.elevationMeters}m)
+Climate Zone: ${site.climateZone} (${site.usdaHardinessZone})
 NASA POWER 5-Year Records (2021-01-01 to 2025-12-31, 1,826 days):
 - Mean Temperature: ${telemetry.summaryStats.temperature.mean}°C
-- Record High: ${telemetry.summaryStats.temperature.maxRecord}°C (June 15, 2021)
-- Record Low: ${telemetry.summaryStats.temperature.minRecord}°C (January 8, 2024)
+- Record High: ${telemetry.summaryStats.temperature.maxRecord}°C
+- Record Low: ${telemetry.summaryStats.temperature.minRecord}°C
 - Average Annual Rainfall: ${telemetry.summaryStats.precipitation.annualAverageMm} mm/year (Total 5-year: ${telemetry.summaryStats.precipitation.totalFiveYearMm} mm)
 - Solar Irradiance: ${telemetry.summaryStats.solar.meanMjM2Day} MJ/m²/day
 - Relative Humidity: ${telemetry.summaryStats.humidity.meanPercent}%
@@ -68,9 +107,9 @@ DETERMINISTIC EVALUATION RESULTS:
 - Conditionally Suitable Crops (Require Risk Management): ${evaluationSummary.conditionalCrops.map((c) => `${c.crop.name} (Risk: ${c.primaryRiskFactors[0] || "Summer heat / winter freeze"})`).join(", ")}
 
 DOCUMENTED REFERENCES:
-- University of Arizona Cooperative Extension (AZ1005: Ten Steps to a Successful Vegetable Garden; AZ1435: Vegetable Planting Calendar for Low and Mid Elevation Deserts)
 - FAO EcoCrop Database
 - FAO Irrigation and Drainage Paper 56
+- University of Arizona Cooperative Extension (AZ1005, AZ1435) — low-desert analog guidance
 
 MANDATORY RULES FOR SCIENTIFIC ACCURACY:
 - Do NOT invent measurements or claim that satellite data reflects exact farm soil chemistry.
@@ -78,18 +117,19 @@ MANDATORY RULES FOR SCIENTIFIC ACCURACY:
 - Natural rainfall (${telemetry.summaryStats.precipitation.annualAverageMm} mm/yr) is insufficient; supplemental drip irrigation is mandatory for all crops.
 - Never guarantee yield or recommend fertilizer quantities without soil testing.
 - Explain in simple, practical language suitable for a farmer.
+- Tailor the planting windows to this site's own NASA temperature and rainfall record. If local extension calendars are unavailable, say so.
 
 REQUIRED REPORT STRUCTURE:
 Format your response with these exact 5 section headers in markdown:
 
 ### A. Best Potential Crops
-(Detail the top recommended vegetables such as Garlic, Onion, Spinach, Lettuce, Broccoli, Cabbage, Carrot, and Okra. Explain why they fit Green Valley's distinct seasonal windows, what supports them, and why irrigation is required.)
+(Detail the top recommended vegetables. Explain why they fit ${site.shortLabel}'s seasonal windows, what supports them, and why irrigation is required.)
 
 ### B. Crops With Important Risks
 (Explain why temperate warm-season vegetables like Tomato, Green Beans, Cucumber, Zucchini, and Pepper face severe mid-summer blossom drop above 32-35°C, and winter freeze damage if left exposed to frost.)
 
 ### C. Preliminary Seasonal Planting Calendar
-(Present a simple, verified planting schedule based on University of Arizona Cooperative Extension: Cool Season / Fall-Winter planting vs. Spring / Monsoon planting.)
+(Present a simple planting schedule derived from this site's observed climate and, where applicable, the University of Arizona Cooperative Extension low-desert calendar.)
 
 ### D. Missing Information (What the Farmer Must Test)
 (Clearly list essential variables unmeasured by NASA satellite data: Soil pH, Soil Salinity EC, NPK, Soil Texture, and Irrigation Water Quality/Rights.)
@@ -161,19 +201,24 @@ Format your response with these exact 5 section headers in markdown:
     // If live model generated text, parse sections; otherwise use structured deterministic fallback
     const sections = generatedText
       ? parseCropAdvisorSections(generatedText)
-      : generateDeterministicCropAdvisorFallback(evaluationSummary);
+      : generateDeterministicCropAdvisorFallback(
+          evaluationSummary,
+          site,
+          telemetry.summaryStats.precipitation.annualAverageMm
+        );
 
     const payload = {
       status: "Success",
       provider: generatedText ? providerName : "Deterministic GAIA Agronomic Engine",
-      model: generatedText ? modelName : "University of Arizona Extension Baseline",
+      model: generatedText ? modelName : "FAO EcoCrop + UA Extension analog baseline",
       sections,
-      location: GREEN_VALLEY_LOCATION.name,
+      location: site.name,
       disclaimer:
-        "Field soil chemistry (pH, EC salinity, NPK) and laboratory irrigation water suitability are mandatory before commercial planting. GAIA provides deterministic guidance grounded in NASA POWER telemetry and University of Arizona research.",
+        "Field soil chemistry (pH, EC salinity, NPK) and laboratory irrigation water suitability are mandatory before commercial planting. GAIA provides deterministic guidance grounded in NASA POWER telemetry; University of Arizona extension calendars are a low-desert analog for non-Arizona sites.",
     };
 
     cachedCropAdvisor = {
+      key: cacheKey,
       data: payload,
       expiresAt: Date.now() + CACHE_TTL_MS,
     };
@@ -248,7 +293,9 @@ function parseCropAdvisorSections(text: string): {
 }
 
 function generateDeterministicCropAdvisorFallback(
-  summary: ReturnType<typeof evaluateAllCrops>
+  summary: ReturnType<typeof evaluateAllCrops>,
+  site: PlatformLocation,
+  annualRainMm: number
 ): {
   bestCrops: string;
   riskyCrops: string;
@@ -256,48 +303,51 @@ function generateDeterministicCropAdvisorFallback(
   missingInformation: string;
   practicalRecommendation: string;
 } {
+  void summary;
   return {
-    bestCrops: `Based on 5 years of NASA POWER meteorological records (2021-2025) and University of Arizona Cooperative Extension research (AZ1005 / AZ1435), the most promising vegetables for Green Valley, Arizona are:
+    bestCrops: `Based on 5 years of NASA POWER meteorological records (2021-2025) and FAO EcoCrop thresholds, with University of Arizona Cooperative Extension research (AZ1005 / AZ1435) used as a low-desert analog, the most promising vegetables for ${site.name} are:
 
-1. **Garlic & Onions (Creole/Softneck & Short-Day)**: Exceptionally well-adapted to Green Valley's mild winter temperatures (cool season mean: ~13.5°C). They tolerate the winter minimums down to -4.43°C and cure naturally as spring temperatures climb.
-2. **Leafy Greens & Brassicas (Spinach, Lettuce, Broccoli, Cabbage)**: Thrive during the extended cool season (October to March/April). High winter solar irradiance (~15–20 MJ/m²/day) provides abundant photosynthetic energy without the heat stress that causes bolting in summer.
-3. **Carrots**: Frost-tolerant taproot crop that develops high sugars in cool winter soils.
+1. **Garlic & Onions (Creole/Softneck & Short-Day)**: Well-adapted to mild winter temperatures in this climate zone. They tolerate light winter frost and cure naturally as spring temperatures climb.
+2. **Leafy Greens & Brassicas (Spinach, Lettuce, Broccoli, Cabbage)**: Thrive during the cool season. High winter solar irradiance provides abundant photosynthetic energy without the heat stress that causes bolting in summer.
+3. **Carrots**: Frost-tolerant taproot crop that develops high sugars in cool soils.
 4. **Okra**: The single most heat-resilient warm-season vegetable evaluated; thrives during extreme midsummer irradiance and high temperatures (>38°C) when temperate crops stall.
 
-*All crops strictly require pressurized drip irrigation; natural annual rainfall (306.8 mm) meets less than 40% of seasonal water needs.*`,
-    riskyCrops: `Several popular warm-season vegetables carry significant environmental risks in Green Valley due to the bimodal temperature extremes:
+*All crops strictly require pressurized drip irrigation; natural annual rainfall (${annualRainMm.toFixed(1)} mm) is far below seasonal water needs at this site.*`,
+    riskyCrops: `Several popular warm-season vegetables carry significant environmental risks in ${site.shortLabel} due to temperature extremes:
 
 1. **Tomato, Bell Pepper, & Eggplant (Solanaceae)**:
-   - *Heat Stress*: When temperatures exceed 32°C–35°C during June and July, pollen sterility causes blossom drop and fruit abortion.
-   - *Frost Vulnerability*: Plants suffer irreversible foliage damage below 2°C–4°C. They must be grown in two narrow windows (Spring: March–June; Fall: late July–November) rather than as a continuous summer crop.
+   - *Heat Stress*: When temperatures exceed 32°C–35°C during summer, pollen sterility causes blossom drop and fruit abortion.
+   - *Frost Vulnerability*: Plants suffer irreversible foliage damage below 2°C–4°C. They must be grown in narrow spring and autumn windows rather than as a continuous summer crop.
 2. **Green Beans & Cucumbers**:
-   - Extremely sensitive to dry desert winds (WS10M mean 3.6 m/s) and temperatures above 32°C during flowering.
+   - Extremely sensitive to dry winds and temperatures above 32°C during flowering.
 3. **Potatoes**:
    - Soil temperatures above 24°C halt tuberization. Must be harvested before summer heat sets in.`,
-    plantingCalendar: `Verified Seasonal Planting Windows (University of Arizona Cooperative Extension AZ1435):
+    plantingCalendar: `Preliminary planting windows derived from this site's NASA record, using University of Arizona Cooperative Extension AZ1435 as a low-desert analog:
 
 *   **Cool Season Window (Primary Production Period)**:
-    - **Garlic & Onions**: Plant cloves/transplants in October - November. Harvest May - June.
-    - **Broccoli, Cabbage, & Cauliflower**: Transplant September - November. Harvest December - March.
-    - **Spinach & Lettuce**: Direct seed or transplant October - January. Harvest December - April.
-    - **Carrots**: Direct seed September - February. Harvest December - May.
+    - **Garlic & Onions**: Plant cloves/transplants in late autumn. Harvest late spring.
+    - **Broccoli, Cabbage, & Cauliflower**: Transplant in autumn. Harvest through winter.
+    - **Spinach & Lettuce**: Direct seed or transplant through autumn and winter.
+    - **Carrots**: Direct seed in autumn and winter. Harvest through spring.
 *   **Warm Season Window 1 (Spring Crop)**:
-    - **Tomato, Pepper, Eggplant, Cucumber, Zucchini, Green Beans**: Transplant/seed March 1 - April 15 (after last frost hazard). Harvest May - early July before peak heat.
-*   **Warm Season Window 2 (Monsoon / Late Summer Crop)**:
-    - **Tomato & Pepper**: Transplant late July - mid August. Harvest October - late November before first freeze.
-    - **Zucchini & Green Beans**: Seed August 1 - September 1. Harvest October - November.
-    - **Okra**: Seed April - June for continuous harvest through October.`,
+    - **Tomato, Pepper, Eggplant, Cucumber, Zucchini, Green Beans**: Transplant/seed after the last frost hazard. Harvest before peak summer heat.
+*   **Warm Season Window 2 (Late Summer Crop)**:
+    - **Tomato & Pepper**: Transplant in late summer. Harvest before the first frost.
+    - **Zucchini & Green Beans**: Seed in late summer. Harvest in autumn.
+    - **Okra**: Seed in spring for continuous harvest through summer.
+
+*These windows are a planning baseline. Confirm them with a local extension calendar for ${site.region}.*`,
     missingInformation: `CRITICAL UNMEASURED VARIABLES REQUIRED BEFORE PLANTING:
 
-1. **Soil Reaction (pH)**: Native Sonoran desert soils frequently range from pH 7.8 to 8.5 (calcareous). Vegetables prefer pH 6.0–7.2. High pH ties up iron, phosphorus, and zinc.
-2. **Soil Salinity (Electrical Conductivity - EC)**: Desert soils and well water often accumulate soluble salts. An EC > 2.0 dS/m severely reduces yields for sensitive crops (Carrots, Beans, Onions).
+1. **Soil Reaction (pH)**: Arid soils are often alkaline and calcareous. Vegetables prefer pH 6.0–7.2. High pH ties up iron, phosphorus, and zinc.
+2. **Soil Salinity (Electrical Conductivity - EC)**: Arid soils and irrigation water often accumulate soluble salts. An EC > 2.0 dS/m severely reduces yields for sensitive crops (Carrots, Beans, Onions).
 3. **Macronutrients (NPK)**: Exact nitrogen, phosphorus, and potassium fertility cannot be determined from aerospace observations.
-4. **Physical Texture & Caliche**: Desert soils often feature compacted subsoil layers (caliche) that prevent drainage and taproot penetration.
+4. **Physical Texture & Subsoil Barriers**: Compacted subsoil layers can prevent drainage and taproot penetration.
 5. **Irrigation Capacity & Quality**: Assured water volume, pump rate, and water salinity (TDS) must be verified on site.`,
-    practicalRecommendation: `PRACTICAL RECOMMENDATIONS FOR GREEN VALLEY GROWERS:
+    practicalRecommendation: `PRACTICAL RECOMMENDATIONS FOR ${site.shortLabel.toUpperCase()} GROWERS:
 
-1. **Prioritize the Cool-Season Window**: Take advantage of Green Valley's mild winter sunshine by focusing initial production on Garlic, Onions, Spinach, Broccoli, and Carrots. These crops face virtually zero heat risk.
-2. **For Warm-Season Crops (Tomatoes, Peppers)**: Plant early in mid-March with temporary frost cloth on standby, allowing harvest to finish before extreme June heat.
+1. **Prioritize the Cool-Season Window**: Focus initial production on Garlic, Onions, Spinach, Broccoli, and Carrots, which face far lower heat risk.
+2. **For Warm-Season Crops (Tomatoes, Peppers)**: Plant early with temporary frost cloth on standby, allowing harvest to finish before extreme summer heat.
 3. **Immediate Next Step**: Collect 0–30 cm core soil samples across your growing parcel and submit them to a certified agricultural laboratory for standard soil fertility and salinity testing.
 4. **Water Strategy**: Do not plant without an operational drip irrigation system delivering deep, uniform moisture beneath organic mulch.`,
   };
