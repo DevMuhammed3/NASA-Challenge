@@ -406,7 +406,7 @@ function generateDeterministicFallbackAnalysis(
 *Never commit crop capital without verified laboratory soil and water assays.*`,
       recommendedNextSteps: `1. Conduct On-Site Soil Core Sampling: Extract 0-30 cm and 30-60 cm soil samples for certified laboratory chemical and textural analysis.
 2. Evaluate Irrigation Infrastructure: Assess water delivery capacity, drip system efficiency, and test irrigation water salinity (ECw and SAR).
-3. Select Heat- & Drought-Adapted Varieties: Consult the University of Arizona Cooperative Extension for varieties proven in Pima County / Green Valley microclimates.
+3. Select Heat- & Drought-Adapted Varieties: Consult the local agricultural extension service for varieties proven in this region's microclimates (University of Arizona Cooperative Extension is a useful low-desert analog).
 4. Establish Microclimate Station: Deploy a local weather sensor to capture parcel-specific wind gusts and frost inversions.`,
     },
     groundTruthNotice:

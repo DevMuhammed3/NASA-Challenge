@@ -161,7 +161,7 @@ export function evaluateCropSuitability(
   let heatHeadline = "";
   if (crop.heatSensitivity === "tolerant") {
     heatStatus = "optimal";
-    heatHeadline = "Exceptional heat tolerance; thrives in Green Valley summer weather.";
+    heatHeadline = `Exceptional heat tolerance; thrives in ${telemetry.location.name} summer weather.`;
     supportingFactors.push(
       `Tolerates peak desert temperatures up to ${crop.temperatureToleranceLimits.absoluteMax}°C.`
     );
@@ -202,7 +202,7 @@ export function evaluateCropSuitability(
   let frostHeadline = "";
   if (crop.frostSensitivity === "tolerant") {
     frostStatus = "optimal";
-    frostHeadline = "Cold hardy; reliably survives Green Valley winter low temperatures.";
+    frostHeadline = `Cold hardy; reliably survives ${telemetry.location.name} winter low temperatures.`;
     supportingFactors.push(
       `Frost hardy down to ${crop.temperatureToleranceLimits.absoluteMin}°C; winter freezes convert starches to sugars.`
     );
@@ -277,12 +277,12 @@ export function evaluateCropSuitability(
   const seasonalWindowAlignment: FactorAssessment = {
     factorName: "Seasonal Growing Window Alignment",
     status: "optimal",
-    headline: `Aligned with University of Arizona planting windows: ${crop.suitablePlantingWindows.map((w) => w.seasonName).join(" or ")}.`,
+    headline: `Aligned with published low-desert planting windows: ${crop.suitablePlantingWindows.map((w) => w.seasonName).join(" or ")}.`,
     observedValueDescription:
-      "Green Valley offers two distinct agricultural production cycles: cool winter season and warm spring/fall season.",
+      `${telemetry.location.name} offers seasonal production cycles derived from its five-year NASA temperature record.`,
     cropRequirementDescription: `Growing duration: ${crop.growingSeasonDurationDays.min}–${crop.growingSeasonDurationDays.max} days.`,
     calculationMethod:
-      "University of Arizona Cooperative Extension Pima County low-to-mid desert planting calendar (AZ1435).",
+      "University of Arizona Cooperative Extension low-desert planting calendar (AZ1435), used as an analog outside Arizona.",
     referenceSource: "University of Arizona Cooperative Extension AZ1435",
   };
 
@@ -376,6 +376,6 @@ export function evaluateAllCrops(
     soilNotice:
       "CRITICAL: Soil pH, salinity (EC), and macronutrients (NPK) are not measured by NASA POWER satellite observations. Farm soil suitability must be verified via certified laboratory testing.",
     irrigationNotice:
-      "MANDATORY: Green Valley annual precipitation averages ~306.8 mm, leaving a natural moisture deficit of 300–600 mm for vegetable production. Supplemental drip irrigation is strictly required for all crops.",
+      `MANDATORY: ${telemetry.location.name} annual precipitation averages ~${telemetry.summaryStats.precipitation.annualAverageMm.toFixed(1)} mm, leaving a natural moisture deficit for vegetable production. Supplemental drip irrigation is strictly required for all crops.`,
   };
 }
