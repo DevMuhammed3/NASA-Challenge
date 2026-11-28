@@ -32,6 +32,7 @@ import {
   CardContent,
 } from "@/components/ui/card";
 import { FarmerOnboardingModal } from "./FarmerOnboardingModal";
+import type { PlatformLocation } from "@/lib/config/location";
 import type {
   FarmRecord,
   FarmFieldRecord,
@@ -40,7 +41,13 @@ import type {
   PersonalizedCropRecommendation,
 } from "@/lib/farmer/types";
 
-export function FarmerDashboardSection() {
+interface FarmerDashboardSectionProps {
+  location: PlatformLocation;
+}
+
+export function FarmerDashboardSection({
+  location,
+}: FarmerDashboardSectionProps) {
   const [farm, setFarm] = useState<FarmRecord | null>(null);
   const [fields, setFields] = useState<FarmFieldRecord[]>([]);
   const [selectedFieldId, setSelectedFieldId] = useState<number | null>(null);
@@ -183,7 +190,7 @@ export function FarmerDashboardSection() {
           <h1 className="text-xl sm:text-2xl font-bold text-[#28301C] flex flex-wrap items-center gap-2">
             <span>{farm?.name || "Rancho Santa Cruz Demo Farm"}</span>
             <span className="text-xs font-normal text-[#687365]">
-              ({farm?.regionName || "Green Valley, AZ"})
+              ({farm?.regionName || location.shortLabel})
             </span>
           </h1>
           <p className="text-xs text-[#687365]">
@@ -381,7 +388,7 @@ export function FarmerDashboardSection() {
                 <span>Personalized Crop Recommendations</span>
               </CardTitle>
               <CardDescription className="text-xs text-[#687365]">
-                Evaluated against your farm&apos;s field size ({fields[0]?.area || 15} acres), budget limits, predecessor crops, and Green Valley climate.
+                Evaluated against your farm&apos;s field size ({fields[0]?.area || 15} acres), budget limits, predecessor crops, and {farm?.regionName || location.shortLabel} climate.
               </CardDescription>
             </div>
             <div className="text-xs font-mono text-[#687365]">
@@ -738,6 +745,7 @@ export function FarmerDashboardSection() {
         isOpen={isOnboardingOpen}
         onClose={() => setIsOnboardingOpen(false)}
         onSuccess={loadFarmData}
+        location={location}
       />
     </div>
   );

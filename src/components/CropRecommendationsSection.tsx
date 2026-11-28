@@ -26,7 +26,7 @@ import type {
   CropSuitabilityEvaluation,
   RecommendationSummary,
 } from "@/lib/crops/suitability-engine";
-import { GREEN_VALLEY_LOCATION } from "@/lib/config/location";
+import { type PlatformLocation } from "@/lib/config/location";
 import { Card, CardHeader, CardTitle, CardDescription, CardContent, CardFooter } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -36,6 +36,16 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } f
 
 interface CropRecommendationsSectionProps {
   onNavigateToMap?: () => void;
+  location: PlatformLocation;
+}
+
+interface SiteClimateSnapshot {
+  meanTempC: number;
+  minRecordC: number;
+  maxRecordC: number;
+  annualRainMm: number;
+  solarMean: number;
+  elevationMeters?: number;
 }
 
 interface CropAdvisorReport {
@@ -73,8 +83,9 @@ const getCropEmoji = (name: string): string => {
   return "🌱";
 };
 
-export function CropRecommendationsSection({}: CropRecommendationsSectionProps) {
+export function CropRecommendationsSection({ location }: CropRecommendationsSectionProps) {
   const [summary, setSummary] = useState<RecommendationSummary | null>(null);
+  const [climate, setClimate] = useState<SiteClimateSnapshot | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -97,10 +108,26 @@ export function CropRecommendationsSection({}: CropRecommendationsSectionProps) 
       setIsLoading(true);
       setErrorMsg(null);
       try {
-        const res = await fetch("/api/crops");
+        const params = new URLSearchParams({
+          lat: String(location.latitude),
+          lon: String(location.longitude),
+          name: location.name,
+        });
+        const res = await fetch(`/api/crops?${params.toString()}`);
         const data = await res.json();
         if (res.ok && data.status === "Success" && data.summary) {
           setSummary(data.summary);
+          const stats = data.telemetry?.summaryStats;
+          if (stats) {
+            setClimate({
+              meanTempC: stats.temperature.mean,
+              minRecordC: stats.temperature.minRecord,
+              maxRecordC: stats.temperature.maxRecord,
+              annualRainMm: stats.precipitation.annualAverageMm,
+              solarMean: stats.solar.meanMjM2Day,
+              elevationMeters: data.telemetry?.location?.elevationMeters,
+            });
+          }
         } else {
           setErrorMsg(data.error || "Failed to load crop recommendations");
         }
@@ -112,14 +139,22 @@ export function CropRecommendationsSection({}: CropRecommendationsSectionProps) 
     }
 
     loadCrops();
-  }, []);
+  }, [location.id, location.latitude, location.longitude, location.name]);
 
   // Request AI Crop Advisory
   const handleAnalyzeBestCrops = async () => {
     setIsAiLoading(true);
     setAiErrorMsg(null);
     try {
-      const res = await fetch("/api/crops/advisor", { method: "POST" });
+      const res = await fetch("/api/crops/advisor", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          lat: location.latitude,
+          lon: location.longitude,
+          name: location.name,
+        }),
+      });
       const data = await res.json();
       if (res.ok && data.status === "Success" && data.sections) {
         setAiReport(data);
@@ -173,14 +208,14 @@ export function CropRecommendationsSection({}: CropRecommendationsSectionProps) 
                 Vegetable Suitability Guide
               </Badge>
               <Badge variant="outline" className="border-[#E2E6DA] bg-white font-mono text-[11px] text-[#28301C]">
-                {GREEN_VALLEY_LOCATION.name}
+                {location.name}
               </Badge>
             </div>
             <h2 className="mt-1 text-xl sm:text-2xl font-bold text-[#28301C]">
-              What to Plant in Green Valley, AZ
+              What to Plant in {location.shortLabel}
             </h2>
             <p className="mt-0.5 text-xs text-[#687365]">
-              15 vegetables evaluated against NASA satellite climate data and University of Arizona Extension standards.
+              15 vegetables evaluated against NASA satellite climate data and published agronomic thresholds.
             </p>
           </div>
 
@@ -215,7 +250,7 @@ export function CropRecommendationsSection({}: CropRecommendationsSectionProps) 
         <Alert className="border-[#41644A]/30 bg-[#EEF0E6]/50 text-[#28301C]">
           <Info className="size-4 text-[#41644A] shrink-0" />
           <AlertDescription className="text-xs leading-relaxed">
-            <strong>Grower Tip:</strong> In Southern Arizona&apos;s desert climate, timing your planting window is critical to avoid peak summer heat or winter frost. All crops require consistent <strong>drip irrigation</strong> due to low annual rainfall.
+            <strong>Grower Tip:</strong> In {location.shortLabel}&apos;s climate, timing your planting window is critical to avoid peak summer heat or winter frost. All crops require consistent <strong>drip irrigation</strong> due to low annual rainfall.
           </AlertDescription>
         </Alert>
 
@@ -223,22 +258,38 @@ export function CropRecommendationsSection({}: CropRecommendationsSectionProps) 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs pt-1">
           <div className="rounded-xl bg-[#EEF0E6]/50 p-2.5 border border-[#E2E6DA]">
             <span className="text-[#687365] text-[10px] uppercase block font-semibold">Location &amp; Elevation</span>
-            <span className="text-[#28301C] font-bold">Green Valley, AZ</span>
-            <span className="text-[10px] text-[#687365] block">3,150 ft (Sonoran Desert Zone 9b)</span>
+            <span className="text-[#28301C] font-bold">{location.shortLabel}</span>
+            <span className="text-[10px] text-[#687365] block">
+              {climate?.elevationMeters
+                ? `${Math.round(climate.elevationMeters * 3.28084).toLocaleString()} ft (${climate.elevationMeters}m)`
+                : "Elevation from NASA POWER"}
+              {" · "}
+              {location.climateZone.split(" (")[0]}
+            </span>
           </div>
           <div className="rounded-xl bg-[#EEF0E6]/50 p-2.5 border border-[#E2E6DA]">
             <span className="text-[#687365] text-[10px] uppercase block font-semibold">Temperature Range</span>
-            <span className="text-[#28301C] font-bold">24°F to 113°F (-4°C to 45°C)</span>
-            <span className="text-[10px] text-[#41644A] block">Two distinct growing seasons</span>
+            <span className="text-[#28301C] font-bold">
+              {climate
+                ? `${Math.round(climate.minRecordC)}°C to ${Math.round(climate.maxRecordC)}°C`
+                : "Site-specific NASA records"}
+            </span>
+            <span className="text-[10px] text-[#41644A] block">Five-year observed extremes</span>
           </div>
           <div className="rounded-xl bg-[#EEF0E6]/50 p-2.5 border border-[#E2E6DA]">
             <span className="text-[#687365] text-[10px] uppercase block font-semibold">Irrigation Requirement</span>
             <span className="text-[#41644A] font-bold">Drip System Required</span>
-            <span className="text-[10px] text-[#687365] block">Average 12.1 inches rain/year</span>
+            <span className="text-[10px] text-[#687365] block">
+              {climate
+                ? `${climate.annualRainMm.toFixed(1)} mm (${(climate.annualRainMm / 25.4).toFixed(1)} in) rain/year`
+                : "Low annual rainfall"}
+            </span>
           </div>
           <div className="rounded-xl bg-[#EEF0E6]/50 p-2.5 border border-[#E2E6DA]">
             <span className="text-[#687365] text-[10px] uppercase block font-semibold">Solar Sunlight</span>
-            <span className="text-[#28301C] font-bold">21.1 MJ/m²/day</span>
+            <span className="text-[#28301C] font-bold">
+              {climate ? `${climate.solarMean.toFixed(1)} MJ/m²/day` : "High solar resource"}
+            </span>
             <span className="text-[10px] text-[#41644A] block">High sunlight for rapid growth</span>
           </div>
         </div>
@@ -372,7 +423,7 @@ export function CropRecommendationsSection({}: CropRecommendationsSectionProps) 
             Evaluating Vegetable Requirements Against NASA POWER Observations...
           </p>
           <p className="text-xs text-muted-foreground mt-1">
-            Assessing heat stress limits, frost exposure, solar saturation, and rainfall deficits for Green Valley, AZ.
+            Assessing heat stress limits, frost exposure, solar saturation, and rainfall deficits for {location.shortLabel}.
           </p>
         </div>
       )}
@@ -576,7 +627,7 @@ export function CropRecommendationsSection({}: CropRecommendationsSectionProps) 
             <div className="flex items-center gap-2">
               <Scale className="size-5 text-primary" />
               <DialogTitle className="text-base font-bold text-foreground">
-                Side-by-Side Crop Comparison (Green Valley Climate)
+                Side-by-Side Crop Comparison ({location.shortLabel} Climate)
               </DialogTitle>
             </div>
             <DialogDescription className="text-xs text-muted-foreground">
@@ -658,7 +709,7 @@ export function CropRecommendationsSection({}: CropRecommendationsSectionProps) 
                   ))}
                 </TableRow>
                 <TableRow className="border-border">
-                  <TableCell className="text-muted-foreground font-sans font-semibold">Primary Risk in Green Valley</TableCell>
+                  <TableCell className="text-muted-foreground font-sans font-semibold">Primary Risk in {location.shortLabel}</TableCell>
                   {comparedCropObjects.map((c) => (
                     <TableCell key={c.crop.id} className="text-destructive font-sans text-[11px]">
                       {c.primaryRiskFactors[0]}

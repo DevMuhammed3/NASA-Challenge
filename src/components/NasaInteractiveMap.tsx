@@ -106,7 +106,7 @@ export function NasaInteractiveMap({
       `);
       markerRef.current = marker;
 
-      // Fixed location marker: Clicking opens popup with Green Valley details
+      // Fixed site marker: Clicking opens a popup with site details
       marker.openPopup();
 
       mapInstanceRef.current = map;
@@ -218,7 +218,7 @@ export function NasaInteractiveMap({
           </div>
           <p className="mt-0.5 text-xs text-[#687365]">
             Interactive WMTS raster tiles from NASA Global Imagery Browse
-            Services (GIBS) centered on Green Valley, AZ.
+            Services (GIBS) centered on {locationName}.
           </p>
         </div>
 

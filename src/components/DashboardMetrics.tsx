@@ -82,6 +82,7 @@ export function DashboardMetrics({
   provenance,
 }: DashboardMetricsProps) {
   const [showSoilDetails, setShowSoilDetails] = useState(false);
+  const soilIsLocal = soilProfile?.location.name === location.name;
 
   const formattedUpdate = retrievalTimestamp
     ? new Date(retrievalTimestamp).toLocaleString("en-US", {
@@ -319,7 +320,9 @@ export function DashboardMetrics({
                 Your Soil Type &amp; Water Needs
               </CardTitle>
               <CardDescription className="text-xs text-[#687365]">
-                Official USDA NRCS Soil Survey for Green Valley (Map Unit 53844)
+                {soilIsLocal
+                  ? "Official USDA NRCS Soil Survey for this site"
+                  : "No local USDA soil survey — Green Valley benchmark shown for reference only"}
               </CardDescription>
             </div>
           </div>
@@ -339,6 +342,17 @@ export function DashboardMetrics({
         </CardHeader>
 
         <CardContent className="p-0 pt-4 space-y-4">
+          {soilProfile && !soilIsLocal && (
+            <Alert className="border-amber-300 bg-amber-50 text-amber-900">
+              <AlertDescription className="text-[11px] leading-relaxed text-amber-900/90">
+                <strong className="font-bold">Soil data notice:</strong> USDA
+                SSURGO does not cover this site. The soil values below are the
+                verified Green Valley, Arizona benchmark shown only as a
+                reference. Collect a local 0–30 cm soil test before making
+                irrigation, pH or fertilizer decisions.
+              </AlertDescription>
+            </Alert>
+          )}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
             {/* Box 1: Soil Texture */}
             <div className="p-3 rounded-xl bg-[#EEF0E6]/50 border border-[#E2E6DA]">

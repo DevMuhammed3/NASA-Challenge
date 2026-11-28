@@ -21,7 +21,7 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
-import { GREEN_VALLEY_LOCATION } from "@/lib/config/location";
+import { GREEN_VALLEY_LOCATION, type PlatformLocation } from "@/lib/config/location";
 import { CROP_CATALOG } from "@/lib/crops/crop-catalog";
 import type LType from "leaflet";
 
@@ -29,12 +29,14 @@ interface FarmerOnboardingModalProps {
   isOpen: boolean;
   onClose: () => void;
   onSuccess: () => void;
+  location?: PlatformLocation;
 }
 
 export function FarmerOnboardingModal({
   isOpen,
   onClose,
   onSuccess,
+  location = GREEN_VALLEY_LOCATION,
 }: FarmerOnboardingModalProps) {
   const [currentStep, setCurrentStep] = useState<number>(1);
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
@@ -42,9 +44,9 @@ export function FarmerOnboardingModal({
 
   // --- Step 1: Farm Profile & Fields ---
   const [farmName, setFarmName] = useState<string>("Rancho Santa Cruz");
-  const [regionName, setRegionName] = useState<string>(GREEN_VALLEY_LOCATION.name);
-  const [latitude, setLatitude] = useState<number>(GREEN_VALLEY_LOCATION.latitude);
-  const [longitude, setLongitude] = useState<number>(GREEN_VALLEY_LOCATION.longitude);
+  const [regionName, setRegionName] = useState<string>(location.name);
+  const [latitude, setLatitude] = useState<number>(location.latitude);
+  const [longitude, setLongitude] = useState<number>(location.longitude);
   const [totalArea, setTotalArea] = useState<number>(40);
   const [areaUnit, setAreaUnit] = useState<"acre" | "hectare" | "sqm">("acre");
   const [productionType, setProductionType] = useState<"open_field" | "greenhouse" | "dual">("open_field");
@@ -122,12 +124,12 @@ export function FarmerOnboardingModal({
         { maxZoom: 18 }
       ).addTo(map);
 
-      // Farm boundary polygon
+      // Farm boundary polygon around the selected site
       const bounds: [number, number][] = [
-        [31.851, -111.006],
-        [31.851, -110.994],
-        [31.858, -110.994],
-        [31.858, -111.006],
+        [latitude - 0.0035, longitude - 0.006],
+        [latitude - 0.0035, longitude + 0.006],
+        [latitude + 0.0035, longitude + 0.006],
+        [latitude + 0.0035, longitude - 0.006],
       ];
 
       L.polygon(bounds, {
@@ -146,7 +148,7 @@ export function FarmerOnboardingModal({
         weight: 2,
       })
         .addTo(map)
-        .bindPopup("<b>Farm Centroid</b><br>Green Valley, AZ")
+        .bindPopup(`<b>Farm Centroid</b><br>${location.shortLabel}`)
         .openPopup();
 
       mapInstanceRef.current = map;
@@ -161,7 +163,7 @@ export function FarmerOnboardingModal({
         mapInstanceRef.current = null;
       }
     };
-  }, [isOpen, currentStep, latitude, longitude]);
+  }, [isOpen, currentStep, latitude, longitude, location.shortLabel]);
 
   if (!isOpen) return null;
 
@@ -356,7 +358,7 @@ export function FarmerOnboardingModal({
                     value={regionName}
                     onChange={(e) => setRegionName(e.target.value)}
                     className="w-full rounded-xl border border-[#E2E6DA] bg-white px-3.5 py-2 text-xs text-[#28301C] focus:border-[#41644A] focus:outline-none"
-                    placeholder="Green Valley, Pima County, AZ"
+                    placeholder={location.name}
                   />
                 </div>
               </div>
@@ -369,7 +371,11 @@ export function FarmerOnboardingModal({
                     <span>Farm Boundary (Leaflet Map Vector Polygon)</span>
                   </label>
                   <span className="text-[11px] text-[#687365] font-mono">
-                    Green Valley Prototype Center: {latitude.toFixed(4)}°N, {longitude.toFixed(4)}°W
+                    Selected Site Center:{" "}
+                    {Math.abs(latitude).toFixed(4)}°
+                    {latitude >= 0 ? "N" : "S"},{" "}
+                    {Math.abs(longitude).toFixed(4)}°
+                    {longitude >= 0 ? "E" : "W"}
                   </span>
                 </div>
                 <div

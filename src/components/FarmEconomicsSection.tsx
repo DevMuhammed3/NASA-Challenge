@@ -23,6 +23,7 @@ import {
   Sliders,
 } from "lucide-react";
 import { CROPS } from "@/lib/crop-requirements";
+import type { PlatformLocation } from "@/lib/config/location";
 import type {
   CropEconomicComparisonItem,
   CropProductionBudget,
@@ -42,6 +43,8 @@ import { Separator } from "@/components/ui/separator";
 
 interface EconomicsApiResponse {
   success: boolean;
+  location?: { name: string; latitude: number; longitude: number };
+  dataReferenceNote?: string;
   marketReport: MarketPriceReport;
   nassData: {
     status: string;
@@ -56,7 +59,11 @@ interface EconomicsApiResponse {
   availableBudgetsCount: number;
 }
 
-export function FarmEconomicsSection() {
+interface FarmEconomicsSectionProps {
+  location: PlatformLocation;
+}
+
+export function FarmEconomicsSection({ location }: FarmEconomicsSectionProps) {
   const [selectedCropId, setSelectedCropId] = useState<string>("tomato");
   const [acreage, setAcreage] = useState<number>(1.0);
   const [sellingPriceOverride, setSellingPriceOverride] = useState<string>("");
@@ -89,6 +96,9 @@ export function FarmEconomicsSection() {
           cropId: selectedCropId,
           acreage: String(acreage),
           refresh: refresh ? "true" : "false",
+          lat: String(location.latitude),
+          lon: String(location.longitude),
+          name: location.name,
         });
 
         if (sellingPriceOverride && !isNaN(parseFloat(sellingPriceOverride))) {
@@ -114,7 +124,7 @@ export function FarmEconomicsSection() {
         setIsRefreshing(false);
       }
     },
-    [selectedCropId, acreage, sellingPriceOverride, yieldOverride, marketablePct]
+    [selectedCropId, acreage, sellingPriceOverride, yieldOverride, marketablePct, location.latitude, location.longitude, location.name]
   );
 
   useEffect(() => {
@@ -138,6 +148,7 @@ export function FarmEconomicsSection() {
           financialResults: data.selectedCropFinancials,
           scenarios: data.selectedCropScenarios,
           comparisonTop5: top5,
+          locationName: location.name,
         }),
       });
 
@@ -172,12 +183,21 @@ export function FarmEconomicsSection() {
                 Crop Profits &amp; Market Prices
               </h2>
               <Badge variant="outline" className="border-[#41644A]/40 bg-[#EEF0E6] font-mono text-xs font-semibold text-[#243B2A]">
-                Green Valley, AZ • USDA Market Data
+                {location.shortLabel} • USDA Market Data
               </Badge>
             </div>
             <p className="text-xs text-[#687365] max-w-3xl">
               Calculate expected harvest income, input costs, and net profit per acre based on wholesale market quotes and University of Arizona enterprise budgets.
             </p>
+            {location.country !== "United States" && (
+              <p className="mt-1 max-w-3xl rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1.5 text-[11px] leading-relaxed text-amber-900">
+                <strong className="font-bold">Reference data notice:</strong>{" "}
+                USDA Phoenix prices, Arizona statistics and UA enterprise
+                budgets are not local to {location.shortLabel}. Treat them as
+                planning analogs and override price and yield with local
+                values.
+              </p>
+            )}
           </div>
 
           {/* Quick Actions */}

@@ -28,7 +28,8 @@ import { DataSourcesPanel } from "@/components/DataSourcesPanel";
 import { AiAdvisorSection } from "@/components/AiAdvisorSection";
 import { CropRecommendationsSection } from "@/components/CropRecommendationsSection";
 import { FarmEconomicsSection } from "@/components/FarmEconomicsSection";
-import { GREEN_VALLEY_LOCATION } from "@/lib/config/location";
+import { LocationPicker } from "@/components/LocationPicker";
+import type { PlatformLocation } from "@/lib/config/location";
 import { FarmerDashboardSection } from "@/components/farmer/FarmerDashboardSection";
 import type {
   EnvironmentalDataResponse,
@@ -104,7 +105,11 @@ export default function GaiaApp() {
   const [activeTab, setActiveTab] = useState<ActiveTab>("dashboard");
   const [mobileMenuOpen, setMobileMenuOpen] = useState<boolean>(false);
 
-  // Data states (Fixed strictly to Green Valley, AZ for MVP phase)
+  // The user chooses a site every time the platform opens.
+  const [selectedLocation, setSelectedLocation] =
+    useState<PlatformLocation | null>(null);
+
+  // Data states
   const [telemetry, setTelemetry] = useState<EnvironmentalDataResponse | null>(
     null,
   );
@@ -132,7 +137,7 @@ export default function GaiaApp() {
       name: "USDA NRCS SSURGO / Soil Data Access",
       category: "Soil Survey & Taxonomy",
       status: "Connected",
-      message: "Soil Data Access REST service active. Map unit 53844 verified.",
+      message: "Soil Data Access REST service active.",
       dataProvided:
         "Soil series, texture fractions, AWC, Ksat, taxonomic benchmark pH & salinity",
       lastChecked: new Date().toISOString(),
@@ -142,7 +147,7 @@ export default function GaiaApp() {
       name: "Google Geocoding",
       category: "Location Resolution",
       status: "Missing",
-      message: "API key missing. Fixed prototype location active.",
+      message: "API key missing. Selected site coordinates in use.",
       dataProvided: "Location resolution",
       lastChecked: new Date().toISOString(),
     },
@@ -171,65 +176,88 @@ export default function GaiaApp() {
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  // Fetch telemetry from NASA POWER for Green Valley, AZ
-  const fetchTelemetry = useCallback(async (forceRefresh = false) => {
-    setIsLoading(true);
-    if (forceRefresh) setIsRefreshing(true);
-    setErrorMsg(null);
+  // Fetch telemetry from NASA POWER for the selected site
+  const fetchTelemetry = useCallback(
+    async (location: PlatformLocation, forceRefresh = false) => {
+      setIsLoading(true);
+      if (forceRefresh) setIsRefreshing(true);
+      setErrorMsg(null);
 
-    try {
-      const queryParams = new URLSearchParams({
-        lat: GREEN_VALLEY_LOCATION.latitude.toString(),
-        lon: GREEN_VALLEY_LOCATION.longitude.toString(),
-        locationName: GREEN_VALLEY_LOCATION.name,
-      });
+      try {
+        const queryParams = new URLSearchParams({
+          lat: location.latitude.toString(),
+          lon: location.longitude.toString(),
+          locationName: location.name,
+        });
 
-      if (forceRefresh) {
-        queryParams.set("refresh", "true");
-      }
-
-      const res = await fetch(`/api/power?${queryParams.toString()}`);
-      if (!res.ok) {
-        throw new Error(
-          `Failed to load NASA POWER telemetry: HTTP ${res.status}`,
-        );
-      }
-
-      const data: EnvironmentalDataResponse = await res.json();
-      setTelemetry(data);
-    } catch (err) {
-      console.error("Telemetry fetch error:", err);
-      setErrorMsg(
-        err instanceof Error
-          ? err.message
-          : "Failed to load meteorological and soil telemetry.",
-      );
-    } finally {
-      setIsLoading(false);
-      setIsRefreshing(false);
-    }
-  }, []);
-
-  // Fetch provider connection statuses
-  const fetchProviderStatuses = useCallback(async () => {
-    try {
-      const res = await fetch("/api/providers");
-      if (res.ok) {
-        const data = await res.json();
-        if (Array.isArray(data.providers)) {
-          setProviders(data.providers);
+        if (forceRefresh) {
+          queryParams.set("refresh", "true");
         }
-      }
-    } catch (err) {
-      console.warn("Provider status check error:", err);
-    }
-  }, []);
 
-  // Initial load
+        const res = await fetch(`/api/power?${queryParams.toString()}`);
+        if (!res.ok) {
+          throw new Error(
+            `Failed to load NASA POWER telemetry: HTTP ${res.status}`,
+          );
+        }
+
+        const data: EnvironmentalDataResponse = await res.json();
+        setTelemetry(data);
+      } catch (err) {
+        console.error("Telemetry fetch error:", err);
+        setErrorMsg(
+          err instanceof Error
+            ? err.message
+            : "Failed to load meteorological and soil telemetry.",
+        );
+      } finally {
+        setIsLoading(false);
+        setIsRefreshing(false);
+      }
+    },
+    [],
+  );
+
+  // Fetch provider connection statuses for the selected site
+  const fetchProviderStatuses = useCallback(
+    async (location: PlatformLocation) => {
+      try {
+        const params = new URLSearchParams({
+          lat: location.latitude.toString(),
+          lon: location.longitude.toString(),
+        });
+        const res = await fetch(`/api/providers?${params.toString()}`);
+        if (res.ok) {
+          const data = await res.json();
+          if (Array.isArray(data.providers)) {
+            setProviders(data.providers);
+          }
+        }
+      } catch (err) {
+        console.warn("Provider status check error:", err);
+      }
+    },
+    [],
+  );
+
+  // Load data whenever the selected site changes
   useEffect(() => {
-    fetchTelemetry();
-    fetchProviderStatuses();
-  }, [fetchTelemetry, fetchProviderStatuses]);
+    if (!selectedLocation) return;
+    setTelemetry(null);
+    fetchTelemetry(selectedLocation);
+    fetchProviderStatuses(selectedLocation);
+  }, [selectedLocation, fetchTelemetry, fetchProviderStatuses]);
+
+  if (!selectedLocation) {
+    return (
+      <LocationPicker
+        onSelect={(location) => {
+          setTelemetry(null);
+          setSelectedLocation(location);
+        }}
+      />
+    );
+  }
 
   const powerStatus =
     providers.find((p) => p.id === "nasa_power")?.status === "Connected"
@@ -241,6 +269,12 @@ export default function GaiaApp() {
   const geminiAvailable =
     providers.find((p) => p.id === "gemini_ai")?.status === "Configured" ||
     providers.find((p) => p.id === "ollama_ai")?.status === "Configured";
+
+  const displayElevation =
+    telemetry?.location.elevationMeters ??
+    (selectedLocation.elevationMeters > 0
+      ? selectedLocation.elevationMeters
+      : null);
 
   return (
     <div className="min-h-screen bg-[#F5F3E9] text-[#28301C] flex font-sans overflow-x-clip">
@@ -274,22 +308,34 @@ export default function GaiaApp() {
             </div>
           </div>
 
-          {/* Prototype Location Card in Sidebar */}
+          {/* Selected Site Card in Sidebar */}
           <div className="p-4 border-b border-[#E2E6DA] bg-[#EEF0E6]/50">
             <div className="flex items-start gap-2.5">
               <div className="p-1.5 rounded-md bg-[#FFFFFF] border border-[#E2E6DA] text-[#41644A] shrink-0">
                 <MapPin className="size-4" />
               </div>
-              <div>
+              <div className="min-w-0">
                 <span className="text-[10px] uppercase font-mono tracking-wider text-[#687365] block font-semibold">
-                  Fixed Prototype Site
+                  Selected Farm Site
                 </span>
-                <h4 className="text-xs font-bold text-[#28301C]">
-                  Green Valley, Arizona, USA
+                <h4 className="text-xs font-bold text-[#28301C] leading-snug">
+                  <span aria-hidden="true">{selectedLocation.flag}</span>{" "}
+                  {selectedLocation.name}
                 </h4>
                 <div className="text-[10px] font-mono text-[#687365] mt-0.5">
-                  31.8543°N, 111.0000°W (962m)
+                  {Math.abs(selectedLocation.latitude).toFixed(4)}°
+                  {selectedLocation.latitude >= 0 ? "N" : "S"},{" "}
+                  {Math.abs(selectedLocation.longitude).toFixed(4)}°
+                  {selectedLocation.longitude >= 0 ? "E" : "W"}
+                  {displayElevation ? ` (${displayElevation}m)` : ""}
                 </div>
+                <button
+                  type="button"
+                  onClick={() => setSelectedLocation(null)}
+                  className="mt-1.5 text-[10px] font-bold text-[#41644A] underline-offset-2 hover:underline cursor-pointer"
+                >
+                  Change place
+                </button>
               </div>
             </div>
           </div>
@@ -347,7 +393,7 @@ export default function GaiaApp() {
           <Button
             variant="outline"
             size="sm"
-            onClick={() => fetchTelemetry(true)}
+            onClick={() => fetchTelemetry(selectedLocation, true)}
             disabled={isRefreshing || isLoading}
             className="w-full justify-center shadow-xs"
           >
@@ -374,7 +420,7 @@ export default function GaiaApp() {
                 GAIA
               </span>
               <span className="text-[10px] text-[#687365] font-mono truncate">
-                • Green Valley, AZ
+                • {selectedLocation.shortLabel}
               </span>
             </div>
           </div>
@@ -447,7 +493,7 @@ export default function GaiaApp() {
               variant="outline"
               size="sm"
               onClick={() => {
-                fetchTelemetry(true);
+                fetchTelemetry(selectedLocation, true);
                 setMobileMenuOpen(false);
               }}
               disabled={isRefreshing || isLoading}
@@ -481,49 +527,66 @@ export default function GaiaApp() {
             </AlertDescription>
           </Alert>
 
-          {/* Prototype Location Banner */}
+          {/* Selected Location Banner */}
           <Card className="border-[#E2E6DA] bg-[#FFFFFF] shadow-xs">
             <CardContent className="p-4 flex flex-wrap items-center justify-between gap-4">
               <div className="flex items-center gap-3 min-w-0">
-                <div className="flex size-9 items-center justify-center rounded-lg bg-[#EEF0E6] border border-[#E2E6DA] text-[#41644A] shrink-0">
-                  <MapPin className="size-4" />
+                <div className="flex size-9 items-center justify-center rounded-lg bg-[#EEF0E6] border border-[#E2E6DA] text-lg shrink-0">
+                  <span aria-hidden="true">{selectedLocation.flag}</span>
                 </div>
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
                     <h2 className="text-base font-bold text-[#28301C]">
-                      {GREEN_VALLEY_LOCATION.name}
+                      {selectedLocation.name}
                     </h2>
                     <Badge
                       variant="outline"
                       className="border-[#41644A]/40 bg-[#EEF0E6] text-[#243B2A] font-semibold text-[10px]"
                     >
-                      Active Prototype Site
+                      Active Site
                     </Badge>
                   </div>
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs font-mono text-[#687365] mt-0.5">
                     <span>
-                      Latitude: {GREEN_VALLEY_LOCATION.latitude.toFixed(4)}°N
+                      Latitude:{" "}
+                      {Math.abs(selectedLocation.latitude).toFixed(4)}°
+                      {selectedLocation.latitude >= 0 ? "N" : "S"}
                     </span>
                     <span>
-                      Longitude: {GREEN_VALLEY_LOCATION.longitude.toFixed(4)}°W
+                      Longitude:{" "}
+                      {Math.abs(selectedLocation.longitude).toFixed(4)}°
+                      {selectedLocation.longitude >= 0 ? "E" : "W"}
                     </span>
                     <span>
-                      Elevation: {GREEN_VALLEY_LOCATION.elevationMeters}m
-                      (~3,150 ft)
+                      Elevation:{" "}
+                      {displayElevation
+                        ? `${displayElevation.toLocaleString()}m`
+                        : "Loading from NASA..."}
                     </span>
                     <span className="text-[#E2E6DA] hidden sm:inline">•</span>
-                    <span>Zone: USDA 9a/9b (Low-to-Mid Sonoran Desert)</span>
+                    <span className="whitespace-normal">
+                      {selectedLocation.climateZone.split(" (")[0]}
+                    </span>
                   </div>
                 </div>
               </div>
 
-              <div className="flex items-center gap-2 w-full sm:w-auto">
+              <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
                 <Badge
                   variant="outline"
-                  className="border-[#E2E6DA] bg-[#EEF0E6]/60 font-mono text-[11px] text-[#243B2A] px-3 py-1 whitespace-normal sm:whitespace-nowrap text-center w-full sm:w-auto"
+                  className="border-[#E2E6DA] bg-[#EEF0E6]/60 font-mono text-[11px] text-[#243B2A] px-3 py-1 whitespace-normal sm:whitespace-nowrap text-center"
                 >
                   Dataset: 2021-01-01 to 2025-12-31 (1,826 days)
                 </Badge>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setSelectedLocation(null)}
+                  className="w-full sm:w-auto"
+                >
+                  <MapPin data-icon="inline-start" className="size-3.5" />
+                  <span>Change place</span>
+                </Button>
               </div>
             </CardContent>
           </Card>
@@ -548,7 +611,8 @@ export default function GaiaApp() {
                     POWER API...
                   </p>
                   <p className="text-xs text-[#687365] mt-1 font-mono">
-                    Ingesting 10 parameters for Green Valley, AZ (2021–2025).
+                    Ingesting 10 parameters for {selectedLocation.shortLabel}{" "}
+                    (2021–2025).
                   </p>
                 </div>
               ) : telemetry ? (
@@ -681,9 +745,9 @@ export default function GaiaApp() {
                   <div className="grid grid-cols-1 gap-6">
                     <div>
                       <NasaInteractiveMap
-                        lat={GREEN_VALLEY_LOCATION.latitude}
-                        lon={GREEN_VALLEY_LOCATION.longitude}
-                        locationName={GREEN_VALLEY_LOCATION.name}
+                        lat={selectedLocation.latitude}
+                        lon={selectedLocation.longitude}
+                        locationName={selectedLocation.name}
                       />
                     </div>
                   </div>
@@ -695,14 +759,14 @@ export default function GaiaApp() {
           {/* Tab 2: Farmer ADSS */}
           {activeTab === "farmer_adss" && (
             <div className="flex flex-col gap-6">
-              <FarmerDashboardSection />
+              <FarmerDashboardSection location={selectedLocation} />
             </div>
           )}
 
           {/* Tab 3: Crop Recommendations */}
           {activeTab === "crops" && (
             <div className="flex flex-col gap-6">
-              <CropRecommendationsSection />
+              <CropRecommendationsSection location={selectedLocation} />
             </div>
           )}
 
@@ -721,7 +785,7 @@ export default function GaiaApp() {
           {/* Tab 4: Farm Benefits & Profitability */}
           {activeTab === "economics" && (
             <div className="flex flex-col gap-6">
-              <FarmEconomicsSection />
+              <FarmEconomicsSection location={selectedLocation} />
             </div>
           )}
 
@@ -741,7 +805,7 @@ export default function GaiaApp() {
               <DataSourcesPanel
                 providers={providers}
                 isLoading={isLoading}
-                onRefresh={fetchProviderStatuses}
+                onRefresh={() => fetchProviderStatuses(selectedLocation)}
               />
             </div>
           )}
@@ -763,9 +827,11 @@ export default function GaiaApp() {
             </div>
             <div className="flex flex-col gap-1 sm:items-end">
               <div className="text-[11px] font-mono break-all sm:break-normal">
-                Fixed Prototype Site: {GREEN_VALLEY_LOCATION.name} (
-                {GREEN_VALLEY_LOCATION.latitude.toFixed(4)}°N,{" "}
-                {GREEN_VALLEY_LOCATION.longitude.toFixed(4)}°W)
+                Selected Site: {selectedLocation.name} (
+                {Math.abs(selectedLocation.latitude).toFixed(4)}°
+                {selectedLocation.latitude >= 0 ? "N" : "S"},{" "}
+                {Math.abs(selectedLocation.longitude).toFixed(4)}°
+                {selectedLocation.longitude >= 0 ? "E" : "W"})
               </div>
               <div className="text-[11px] font-mono font-semibold text-amber-800">
                 Prototype / POC — built in ~12 hours. Not for production use.

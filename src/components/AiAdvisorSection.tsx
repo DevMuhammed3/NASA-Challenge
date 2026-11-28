@@ -165,7 +165,8 @@ export function AiAdvisorSection({
             </h4>
             <p className="mt-1 max-w-md text-xs text-muted-foreground">
               Click &quot;Analyze Data&quot; to invoke Google Gemini 2.5 Flash
-              on the 5-year NASA POWER daily records for Green Valley, AZ.
+              on the 5-year NASA POWER daily records for{" "}
+              {telemetry?.location.name ?? "the selected site"}.
             </p>
             {geminiAvailable && (
               <Button
